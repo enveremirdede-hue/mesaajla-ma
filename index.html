@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>P2P Pro - Gelişmiş Sohbet</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        /* --- GENEL AYARLAR & CSS DEĞİŞKENLERİ --- */
+        :root {
+            --bg-body: #e5ddd5;
+            --bg-app: #ffffff;
+            --bg-header: #f0f2f5;
+            --bg-chat: #efeae2;
+            --primary: #00a884;
+            --primary-hover: #008f6f;
+            --msg-in: #ffffff;
+            --msg-out: #d9fdd3;
+            --text-dark: #111b21;
+            --text-muted: #667781;
+            --border-color: #e9edef;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background-color: var(--bg-body); height: 100vh; display: flex; justify-content: center; align-items: center; }
+        
+        /* Titreme Efekti (Ping İçin) */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+        .shake-active { animation: shake 0.5s; animation-iteration-count: 3; }
+
+        /* --- GİRİŞ / KURULUM EKRANI (SETUP) --- */
+        #setup-screen {
+            background: white; width: 400px; padding: 30px; border-radius: 12px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1); text-align: center;
+        }
+        #setup-screen h2 { color: var(--primary); margin-bottom: 20px; }
+        .input-group { margin-bottom: 15px; text-align: left; }
+        .input-group label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 5px; font-weight: 600; }
+        .input-group input { width: 100%; padding: 12px; border: 1px solid #ccc; border-radius: 8px; outline: none; font-size: 15px; transition: border 0.3s; }
+        .input-group input:focus { border-color: var(--primary); }
+        
+        .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; font-size: 15px; transition: background 0.3s; color: white; margin-bottom: 10px;}
+        .btn-host { background-color: var(--primary); }
+        .btn-host:hover { background-color: var(--primary-hover); }
+        .btn-join { background-color: #34b7f1; }
+        .btn-join:hover { background-color: #2aa2d6; }
+        .divider { margin: 20px 0; border-bottom: 1px solid var(--border-color); position: relative; }
+        .divider span { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: white; padding: 0 10px; font-size: 12px; color: var(--text-muted); }
+
+        /* --- ANA UYGULAMA (SOHBET EKRANI) --- */
+        #app-screen {
+            display: none; width: 100vw; height: 100vh; max-width: 1400px; background: var(--bg-app);
+            box-shadow: 0 1px 1px rgba(0,0,0,0.06), 0 2px 5px rgba(0,0,0,0.2); display: flex;
+        }
+
+        /* Sol Panel (Kullanıcı Listesi) */
+        .sidebar { width: 30%; min-width: 280px; border-right: 1px solid var(--border-color); display: flex; flex-direction: column; background: #fff; }
+        .header { height: 60px; background: var(--bg-header); display: flex; align-items: center; justify-content: space-between; padding: 0 15px; border-bottom: 1px solid var(--border-color); }
+        .header-title { font-weight: bold; color: var(--text-dark); }
+        
+        .user-list { flex: 1; overflow-y: auto; }
+        .user-item { display: flex; align-items: center; justify-content: space-between; padding: 12px 15px; border-bottom: 1px solid var(--border-color); transition: background 0.2s; }
+        .user-item:hover { background: var(--bg-header); }
+        .user-info { display: flex; align-items: center; gap: 10px; }
+        .user-avatar { width: 40px; height: 40px; background: #dfe5e7; border-radius: 50%; display: flex; justify-content: center; align-items: center; font-size: 20px; }
+        .ping-btn { background: #ff3b30; color: white; border: none; padding: 5px 10px; border-radius: 15px; font-size: 11px; cursor: pointer; font-weight: bold; }
+        .ping-btn:hover { background: #d32f2f; }
+
+        /* Davet Butonu */
+        .invite-btn { background: var(--primary); color: white; border: none; padding: 6px 12px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: bold; }
+
+        /* Sağ Panel (Sohbet) */
+        .main-chat { flex: 1; display: flex; flex-direction: column; background-color: var(--bg-chat); position: relative; }
+        .main-chat::before { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background-image: url('https://web.whatsapp.com/img/bg-chat-tile-dark_a4be512e7195b6b733d9110b408f075d.png'); opacity: 0.06; z-index: 0; }
+        
+        .messages { flex: 1; padding: 20px 5%; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; z-index: 1; }
+        
+        .message { max-width: 60%; padding: 8px 12px; border-radius: 8px; font-size: 14.5px; position: relative; line-height: 1.4; box-shadow: 0 1px 0.5px rgba(11,20,26,.13); display: flex; flex-direction: column; word-wrap: break-word; }
+        .message-in { background-color: var(--msg-in); align-self: flex-start; border-top-left-radius: 0; }
+        .message-out { background-color: var(--msg-out); align-self: flex-end; border-top-right-radius: 0; }
+        .message-dm { border: 2px solid #8e24aa; } /* Özel mesaj belirteci */
+        
+        .msg-sender { font-size: 12px; font-weight: bold; color: #e67e22; margin-bottom: 2px; display: flex; justify-content: space-between;}
+        .dm-badge { background: #8e24aa; color: white; padding: 1px 5px; border-radius: 4px; font-size: 10px; }
+        .msg-time { font-size: 11px; color: var(--text-muted); align-self: flex-end; margin-top: 2px; }
+        .sys-msg { background: rgba(255,255,255,0.9); padding: 5px 12px; border-radius: 15px; font-size: 12px; color: var(--text-muted); align-self: center; box-shadow: 0 1px 1px rgba(0,0,0,0.05); }
+
+        /* Resim ve Dosya Önizleme */
+        .msg-image { max-width: 100%; max-height: 250px; border-radius: 5px; margin-top: 5px; cursor: pointer; }
+        .msg-file { display: flex; align-items: center; gap: 10px; background: rgba(0,0,0,0.05); padding: 10px; border-radius: 5px; margin-top: 5px; text-decoration: none; color: inherit; border: 1px solid rgba(0,0,0,0.1);}
+
+        /* Alt Mesaj Alanı */
+        .input-area { background: var(--bg-header); padding: 10px 15px; display: flex; align-items: center; gap: 10px; z-index: 1; }
+        
+        /* Özel Mesaj Dropdown */
+        .target-select { padding: 8px; border-radius: 5px; border: 1px solid #ccc; font-size: 13px; max-width: 120px; outline: none;}
+        
+        .action-btn { background: none; border: none; font-size: 22px; cursor: pointer; color: var(--text-muted); transition: transform 0.2s; }
+        .action-btn:hover { transform: scale(1.1); color: var(--text-dark); }
+        
+        .text-input { flex: 1; background: white; border: none; border-radius: 8px; padding: 12px 15px; outline: none; font-size: 15px; }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-thumb { background-color: #cccccc; border-radius: 3px; }
+    </style>
+</head>
+<body>
+
+    <div id="setup-screen">
+        <h2>P2P Sohbet'e Hoş Geldiniz</h2>
+        <div class="input-group">
+            <label>Kullanıcı Adınız</label>
+            <input type="text" id="username" placeholder="Adınızı girin...">
+        </div>
+        
+        <button class="btn btn-host" id="btn-host">Yeni Grup Kur (Sunucu Ol)</button>
+        
+        <div class="divider"><span>VEYA</span></div>
+        
+        <div class="input-group">
+            <label>Davet Kodu (Kurucu ID'si)</label>
+            <input type="text" id="join-id" placeholder="ID yapıştırın...">
+        </div>
+        <button class="btn btn-join" id="btn-join">Gruba Katıl</button>
+        
+        <div id="status-text" style="margin-top: 15px; font-size: 13px; color: var(--text-muted);">Hazır.</div>
+    </div>
+
+    <div id="app-screen" style="display: none;">
+        
+        <div class="sidebar">
+            <div class="header">
+                <div class="header-title" id="my-info-display">👥 Katılımcılar (0)</div>
+                <button class="invite-btn" id="btn-invite" style="display:none;">🔗 Davet Linki Kopyala</button>
+            </div>
+            <div class="user-list" id="user-list">
+                </div>
+        </div>
+
+        <div class="main-chat">
+            <div class="header" style="z-index: 1;">
+                <div class="user-info">
+                    <div class="user-avatar">🌍</div>
+                    <div>
+                        <div class="header-title">Genel Sohbet Odası</div>
+                        <div style="font-size: 12px; color: var(--text-muted);" id="conn-status">Bağlı</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="messages" id="messages"></div>
+
+            <div class="input-area">
+                <select class="target-select" id="target-select">
+                    <option value="all">Herkes (Genel)</option>
+                </select>
+
+                <input type="file" id="file-input" style="display: none;">
+                <button class="action-btn" id="btn-attachment" title="Dosya/Resim Gönder">📎</button>
+
+                <button class="action-btn" id="btn-emoji" title="Emoji">😀</button>
+                <input type="text" class="text-input" id="msg-input" placeholder="Bir mesaj yazın...">
+                <button class="action-btn" id="btn-send" style="color: var(--primary);">▶️</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- DOM ELEMENTLERİ ---
+        const setupScreen = document.getElementById('setup-screen');
+        const appScreen = document.getElementById('app-screen');
+        const usernameInput = document.getElementById('username');
+        const joinIdInput = document.getElementById('join-id');
+        const btnHost = document.getElementById('btn-host');
+        const btnJoin = document.getElementById('btn-join');
+        const statusText = document.getElementById('status-text');
+        
+        const messagesDiv = document.getElementById('messages');
+        const msgInput = document.getElementById('msg-input');
+        const btnSend = document.getElementById('btn-send');
+        const targetSelect = document.getElementById('target-select');
+        const userListDiv = document.getElementById('user-list');
+        const myInfoDisplay = document.getElementById('my-info-display');
+        const btnInvite = document.getElementById('btn-invite');
+        
+        const fileInput = document.getElementById('file-input');
+        const btnAttachment = document.getElementById('btn-attachment');
+        const btnEmoji = document.getElementById('btn-emoji');
+
+        // --- P2P DEĞİŞKENLERİ ---
+        let peer = null;
+        let myId = null;
+        let myName = "";
+        let isHost = false;
+        
+        let hostConnection = null; // Sadece katılımcılar (client) kullanır
+        let clientConnections = {}; // Sadece kurucu (host) kullanır { peerId: connection_object }
+        let usersArray = []; // Tüm bağlı kullanıcıların listesi [{id, name}]
+
+        // 1. URL'den Davet Kodunu Oku (Otomatik Katılım için)
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomFromUrl = urlParams.get('room');
+        if (roomFromUrl) {
+            joinIdInput.value = roomFromUrl;
+            statusText.innerText = "Davet kodu algılandı. Sadece adınızı yazıp katılın!";
+        }
+
+        // 2. Peer Başlatma
+        peer = new Peer();
+        peer.on('open', (id) => {
+            myId = id;
+            console.log("Benim ID:", id);
+        });
+
+        // 3. HOST (SUNUCU) OLMA İŞLEMİ
+        btnHost.addEventListener('click', () => {
+            myName = usernameInput.value.trim();
+            if(!myName) return alert("Adınızı girin!");
+            
+            isHost = true;
+            usersArray = [{ id: myId, name: myName + " (Kurucu)" }]; // Kendimizi listeye ekle
+            
+            showAppScreen();
+            btnInvite.style.display = "block"; // Davet linki sadece hostta veya grupta aktif
+            updateUserUI();
+            addSystemMsg("Grup başarıyla oluşturuldu! Arkadaşlarını davet et.");
+        });
+
+        // Host: Dışarıdan gelen bağlantıları karşılama
+        peer.on('connection', (conn) => {
+            if (!isHost) return; 
+
+            conn.on('open', () => {
+                clientConnections[conn.peer] = conn;
+            });
+
+            conn.on('data', (data) => {
+                // Host, gelen veriyi işler ve yönlendirir
+                handleDataLogic(data, conn.peer);
+            });
+
+            conn.on('close', () => {
+                // Kullanıcı ayrıldığında
+                const leftUser = usersArray.find(u => u.id === conn.peer);
+                if(leftUser) {
+                    usersArray = usersArray.filter(u => u.id !== conn.peer);
+                    delete clientConnections[conn.peer];
+                    
+                    // Herkese güncel listeyi ve ayrılma mesajını gönder
+                    broadcastData({ type: 'system', text: `${leftUser.name} gruptan ayrıldı.` });
+                    broadcastData({ type: 'users_update', users: usersArray });
+                    updateUserUI();
+                }
+            });
+        });
+
+        // 4. CLIENT (KATILIMCI) OLARAK BAĞLANMA
+        btnJoin.addEventListener('click', () => {
+            myName = usernameInput.value.trim();
+            const targetId = joinIdInput.value.trim();
+            if(!myName || !targetId) return alert("Adınızı ve Davet Kodunu girin!");
+            
+            statusText.innerText = "Bağlanılıyor...";
+            btnJoin.disabled = true;
+
+            hostConnection = peer.connect(targetId);
+
+            hostConnection.on('open', () => {
+                isHost = false;
+                showAppScreen();
+                
+                // Kurucuya "Ben geldim adım bu" mesajı at
+                hostConnection.send({ type: 'join', name: myName });
+                addSystemMsg("Gruba bağlandınız.");
+            });
+
+            hostConnection.on('data', (data) => {
+                handleDataLogic(data, hostConnection.peer);
+            });
+
+            hostConnection.on('close', () => {
+                addSystemMsg("Kurucu bağlantıyı kapattı. Oturum sonlandı.");
+                document.getElementById('conn-status').innerText = "Bağlantı Koptu";
+            });
+        });
+
+        // --- VERİ İŞLEME VE YÖNLENDİRME (ROUTING) MANTIĞI ---
+        function handleDataLogic(data, senderId) {
+            
+            if (data.type === 'join' && isHost) {
+                // Yeni biri katıldı (Sadece Host işler)
+                usersArray.push({ id: senderId, name: data.name });
+                // Herkese güncel kullanıcı listesini yolla
+                broadcastData({ type: 'users_update', users: usersArray });
+                // Herkese "katıldı" mesajı yolla
+                broadcastData({ type: 'system', text: `${data.name} gruba katıldı.` });
+                updateUserUI();
+            }
+            
+            else if (data.type === 'users_update') {
+                // Host listeyi güncelledi, katılımcı olarak arayüzü güncelle
+                usersArray = data.users;
+                updateUserUI();
+            }
+
+            else if (data.type === 'system') {
+                addSystemMsg(data.text);
+            }
+
+            else if (data.type === 'chat' || data.type === 'file') {
+                // Mesaj/Dosya bize mi gelmiş yoksa herkese mi?
+                const isDM = data.target !== 'all';
+                
+                // Eğer biz Host isek ve mesajın hedefi başka biriyse ona ilet (Routing)
+                if (isHost && isDM && data.target !== myId) {
+                    if(clientConnections[data.target]) {
+                        clientConnections[data.target].send(data);
+                    }
+                    return; // Kendimize çizmiyoruz
+                }
+                
+                // Eğer biz Host isek ve mesaj herkese ise, gönderen HARİÇ herkese ilet
+                if (isHost && !isDM) {
+                    broadcastData(data, senderId);
+                }
+
+                // Mesajı Ekrana Çiz
+                renderMessage(data.senderName, data, 'in', isDM);
+            }
+
+            else if (data.type === 'ping') {
+                // Ping Routing
+                if (isHost && data.target !== 'all' && data.target !== myId) {
+                    if(clientConnections[data.target]) clientConnections[data.target].send(data);
+                    return;
+                }
+                
+                if(data.target === myId || data.target === 'all') {
+                    playPingEffect(data.senderName);
+                }
+            }
+        }
+
+        // Host'un veriyi herkese dağıtması
+        function broadcastData(data, excludePeerId = null) {
+            if(!isHost) return;
+            Object.keys(clientConnections).forEach(peerId => {
+                if (peerId !== excludePeerId && clientConnections[peerId].open) {
+                    clientConnections[peerId].send(data);
+                }
+            });
+            // Host kendi gönderdiği mesajı kendine yollamaz, doğrudan ekrana çizer
+        }
+
+        // --- GÖNDERME İŞLEMLERİ ---
+        
+        function sendTextMessage() {
+            const text = msgInput.value.trim();
+            if (!text) return;
+
+            const packet = {
+                type: 'chat', senderId: myId, senderName: myName,
+                text: text, target: targetSelect.value, time: getTime()
+            };
+
+            dispatchPacket(packet);
+            renderMessage("Sen", packet, 'out', packet.target !== 'all');
+            msgInput.value = '';
+        }
+
+        function dispatchPacket(packet) {
+            if (isHost) {
+                // Host ise: DM ise ilgili kişiye, değilse herkese yolla
+                if (packet.target !== 'all') {
+                    if(clientConnections[packet.target]) clientConnections[packet.target].send(packet);
+                } else {
+                    broadcastData(packet);
+                }
+            } else {
+                // Client ise: Sadece Host'a yolla, Host kime gideceğine karar verir
+                if(hostConnection && hostConnection.open) {
+                    hostConnection.send(packet);
+                }
+            }
+        }
+
+        // --- DOSYA VE RESİM GÖNDERME ---
+        btnAttachment.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if(!file) return;
+
+            // Maksimum boyut uyarısı (Örn: 3MB)
+            if(file.size > 3 * 1024 * 1024) {
+                return alert("Dosya çok büyük! WebRTC stabilizasyonu için lütfen 3MB'dan küçük dosyalar seçin.");
+            }
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const base64Data = event.target.result;
+                const isImage = file.type.startsWith('image/');
+                
+                const packet = {
+                    type: 'file', senderId: myId, senderName: myName, target: targetSelect.value, time: getTime(),
+                    fileName: file.name, fileType: file.type, isImage: isImage, data: base64Data
+                };
+
+                dispatchPacket(packet);
+                renderMessage("Sen", packet, 'out', packet.target !== 'all');
+            };
+            reader.readAsDataURL(file); // Dosyayı Base64 stringine çevirir
+            fileInput.value = ""; // Input'u sıfırla
+        });
+
+        // --- PING GÖNDERME ---
+        window.sendPing = function(targetId) {
+            const packet = { type: 'ping', senderName: myName, target: targetId };
+            dispatchPacket(packet);
+            alert("Ping Gönderildi!");
+        };
+
+        function playPingEffect(sender) {
+            document.body.classList.add('shake-active');
+            setTimeout(() => document.body.classList.remove('shake-active'), 1500);
+            addSystemMsg(`🔔 ${sender} size PING attı!`);
+            
+            // Eğer istersen buraya HTML5 Audio ile 'beep' sesi ekleyebilirsin
+        }
+
+        // --- ARAYÜZ (UI) GÜNCELLEMELERİ ---
+
+        function updateUserUI() {
+            myInfoDisplay.innerText = `👥 Katılımcılar (${usersArray.length})`;
+            
+            userListDiv.innerHTML = '';
+            targetSelect.innerHTML = '<option value="all">Herkes (Genel)</option>';
+
+            usersArray.forEach(user => {
+                // Sol Panel Listesi
+                const div = document.createElement('div');
+                div.className = 'user-item';
+                div.innerHTML = `
+                    <div class="user-info">
+                        <div class="user-avatar">${user.name.charAt(0).toUpperCase()}</div>
+                        <div style="font-size: 14px; font-weight: 500;">${user.id === myId ? 'Sen (' + user.name + ')' : user.name}</div>
+                    </div>
+                    ${user.id !== myId ? `<button class="ping-btn" onclick="sendPing('${user.id}')">PING</button>` : ''}
+                `;
+                userListDiv.appendChild(div);
+
+                // DM Dropdown
+                if (user.id !== myId) {
+                    const opt = document.createElement('option');
+                    opt.value = user.id;
+                    opt.innerText = "DM: " + user.name;
+                    targetSelect.appendChild(opt);
+                }
+            });
+        }
+
+        function renderMessage(senderName, packet, type, isDM = false) {
+            const div = document.createElement('div');
+            div.className = `message message-${type} ${isDM ? 'message-dm' : ''}`;
+            
+            let contentHTML = '';
+            
+            if (packet.type === 'chat') {
+                contentHTML = `<div>${packet.text}</div>`;
+            } else if (packet.type === 'file') {
+                if (packet.isImage) {
+                    contentHTML = `<img src="${packet.data}" class="msg-image" onclick="window.open('${packet.data}', '_blank')">`;
+                } else {
+                    contentHTML = `
+                    <a href="${packet.data}" download="${packet.fileName}" class="msg-file">
+                        <span style="font-size:24px;">📄</span>
+                        <div>
+                            <strong>${packet.fileName}</strong><br>
+                            <span style="font-size:11px;">İndirmek için tıkla</span>
+                        </div>
+                    </a>`;
+                }
+            }
+
+            div.innerHTML = `
+                <div class="msg-sender">
+                    <span>${senderName}</span>
+                    ${isDM ? '<span class="dm-badge">Özel Mesaj</span>' : ''}
+                </div>
+                ${contentHTML}
+                <div class="msg-time">${packet.time || getTime()}</div>
+            `;
+            
+            messagesDiv.appendChild(div);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function addSystemMsg(text) {
+            const div = document.createElement('div');
+            div.className = 'sys-msg';
+            div.innerText = text;
+            messagesDiv.appendChild(div);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function showAppScreen() {
+            setupScreen.style.display = "none";
+            document.body.style.backgroundColor = "var(--bg-body)";
+            appScreen.style.display = "flex";
+        }
+
+        function getTime() {
+            const d = new Date();
+            return `${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+        }
+
+        // --- BUTON VE KLAVYE DİNLEYİCİLERİ ---
+        btnSend.addEventListener('click', sendTextMessage);
+        msgInput.addEventListener('keypress', (e) => { if (e.key === 'Enter') sendTextMessage(); });
+
+        btnInvite.addEventListener('click', () => {
+            // Davet URL'si oluştur (Mevcut URL + ?room=HostID)
+            const inviteUrl = window.location.origin + window.location.pathname + "?room=" + myId;
+            navigator.clipboard.writeText(inviteUrl);
+            alert("Davet Linki Kopyalandı! Arkadaşlarına gönderebilirsin.\n\nLink: " + inviteUrl);
+        });
+
+        // Basit Emoji Ekleyici
+        btnEmoji.addEventListener('click', () => {
+            msgInput.value += '😀';
+            msgInput.focus();
+        });
+
+    </script>
+</body>
+</html>
